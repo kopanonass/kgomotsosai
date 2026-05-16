@@ -90,12 +90,27 @@ export default function App() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const serverError = errorData.error || "Failed to fetch response";
+        let serverError = "Failed to fetch response";
+        try {
+          const errorData = await response.json();
+          serverError = errorData.error || serverError;
+        } catch (e) {
+          // If response is not JSON, use status text or a generic message
+          serverError = `Server Error (${response.status}): ${response.statusText || "Unknown"}`;
+          console.error("Non-JSON error response:", e);
+        }
         
         if (response.status === 429) {
           throw new Error("QUOTA_EXCEEDED");
         }
+        
+        // If it's a 404, maybe the API route isn't deployed correctly
+        if (response.status === 404) {
+          serverError = "Server Error (404): The AI service endpoint was not found. Please check your deployment settings and ensure the backend is running.";
+        } else if (response.status === 500) {
+          serverError = `Server Error (500): ${serverError}. Check if your API Key is correctly set in your project environment variables.`;
+        }
+
         throw new Error(serverError);
       }
 

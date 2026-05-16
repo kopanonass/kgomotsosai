@@ -22,16 +22,31 @@ async function startServer() {
   app.use(express.json());
 
   // API routes
+  app.get("/api/health", (req, res) => {
+    res.json({ status: "ok", message: "AI Backend is running", timestamp: new Date().toISOString() });
+  });
+
   app.post("/api/chat", async (req, res) => {
+    console.log("Received chat request:", { prompt: req.body.prompt?.substring(0, 50) + "...", hasImage: !!req.body.image });
+    
     try {
       const { prompt, image } = req.body;
       if (!prompt && !image) return res.status(400).json({ error: "Input is required" });
 
-      if (!process.env.GEMINI_API_KEY) {
-        return res.status(500).json({ error: "Gemini API key is not configured. Please add it in Settings > Secrets." });
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        console.error("CRITICAL: Missing GEMINI_API_KEY environment variable");
+        return res.status(500).json({ error: "Gemini API key is not configured on the server. Please check your environment variables." });
       }
 
-      const parts = [];
+      // Fresh initialization
+      const chatAi = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+
+      const contents: any[] = [];
+      const parts: any[] = [];
       
       if (image) {
         const matches = image.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
@@ -45,34 +60,41 @@ async function startServer() {
         }
       }
 
-      if (prompt) {
-        parts.push({ text: `ROLE: Expert Summarizer.
+      const systemPrompt = `ROLE: Expert Summarizer.
 INSTRUCTIONS:
-1. Summarize the following input clearly.
-2. REMOVE all "task lists", "to-do items", or "actionable tasks" from the response. Focus strictly on information and concepts.
-3. Use Markdown headings (## Subheading).
-4. Group all "meanings", "definitions", or "contextual background" into a single final section titled "## Meanings and Context".
-5. Keep the tone professional and concise.
+1. Summarize the input clearly.
+2. REMOVE all "task lists" or "to-do items". Focus strictly on information.
+3. Use Markdown headings.
+4. Group "meanings" or "context" into a final "## Meanings and Context" section.`;
 
-Request: ${prompt}` });
+      if (prompt) {
+        parts.push({ text: `${systemPrompt}\n\nRequest: ${prompt}` });
       } else if (image) {
-        parts.push({ text: "Please provide a detailed summary of this image. Follow these constraints: 1. Use markdown headings for sections. 2. Remove any identified task lists. 3. Group all identified terms or meanings into a final 'Meanings and Context' section at the end. 4. Underline headings where possible." });
+        parts.push({ text: `${systemPrompt}\n\nPlease provide a detailed summary of this image.` });
       }
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview", 
-        contents: { parts },
+      contents.push({ role: "user", parts });
+
+      console.log("Calling Gemini API (model: gemini-1.5-flash)...");
+      const response = await chatAi.models.generateContent({
+        model: "gemini-1.5-flash", 
+        contents,
       });
 
       if (!response.text) {
-        throw new Error("No text response from Gemini");
+        console.error("Gemini returned empty text response", response);
+        throw new Error("No text response received from AI");
       }
 
+      console.log("Success: AI response generated");
       res.json({ text: response.text });
     } catch (error: any) {
-      console.error("Gemini API Error:", error);
+      console.error("Gemini API Error Detail:", {
+        message: error.message,
+        status: error.status,
+        statusText: error.statusText
+      });
       
-      // Check for specific error types
       const errorMessage = error.message || String(error);
       
       if (error.status === 429 || errorMessage.includes("429") || errorMessage.includes("quota")) {
@@ -87,7 +109,11 @@ Request: ${prompt}` });
         return res.status(403).json({ error: "API Key issue. Please check your Gemini API key in Settings > Secrets." });
       }
 
-      res.status(500).json({ error: "Failed to generate content: " + (error.message || "Unknown error") });
+      const status = error.status || 500;
+      res.status(status).json({ 
+        error: "Internal failure: " + errorMessage,
+        details: error.statusText || undefined
+      });
     }
   });
 
