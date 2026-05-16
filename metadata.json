@@ -1,0 +1,6 @@
+{
+  "name": "Nova Prompt",
+  "description": "A sophisticated AI prompt interface with real-time text animations and image-scanning capabilities.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
